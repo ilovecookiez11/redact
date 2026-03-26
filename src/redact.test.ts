@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
-import { parseKeywords, redact } from "./redact";
+import { parseKeywords, redact, unredact, xorEncode, xorDecode } from "./redact";
 
 // ─── parseKeywords ───────────────────────────────────────────
 
@@ -40,6 +40,29 @@ describe("parseKeywords", () => {
       parseKeywords(`"Boston Red Sox", 'Pepperoni Pizza', beer`),
       ["Boston Red Sox", "Pepperoni Pizza", "beer"]
     );
+  });
+});
+
+// ─── xorEncode / xorDecode ───────────────────────────────────
+
+describe("xorEncode / xorDecode", () => {
+  it("round-trips a simple string", () => {
+    const key = "secret";
+    const original = "Hello world";
+    const encoded = xorEncode(original, key);
+    assert.strictEqual(xorDecode(encoded, key), original);
+  });
+
+  it("round-trips multi-byte / special characters", () => {
+    const key = "mykey";
+    const original = "Pepperoni Pizza!";
+    const encoded = xorEncode(original, key);
+    assert.strictEqual(xorDecode(encoded, key), original);
+  });
+
+  it("produces different output for different keys", () => {
+    const text = "same text";
+    assert.notStrictEqual(xorEncode(text, "key1"), xorEncode(text, "key2"));
   });
 });
 
@@ -84,5 +107,52 @@ describe("redact", () => {
       redact(keywords, text),
       "Hello world XXXX, XXXX, XXXX, XXXX"
     );
+  });
+
+  it("produces [REDACTED:...] markers when a key is provided", () => {
+    const result = redact(["secret"], "This is secret info", "mykey");
+    assert.match(result, /\[REDACTED:[0-9a-f]+\]/);
+    assert.ok(!result.includes("secret"));
+  });
+});
+
+// ─── unredact ────────────────────────────────────────────────
+
+describe("unredact", () => {
+  it("restores a single redacted keyword", () => {
+    const key = "testkey";
+    const redacted = redact(["world"], "Hello world!", key);
+    assert.strictEqual(unredact(key, redacted), "Hello world!");
+  });
+
+  it("restores multiple redacted keywords", () => {
+    const key = "abc";
+    const keywords = ["foo", "bar"];
+    const redacted = redact(keywords, "foo met bar", key);
+    assert.strictEqual(unredact(key, redacted), "foo met bar");
+  });
+
+  it("restores redacted phrases", () => {
+    const key = "secret123";
+    const keywords = parseKeywords(
+      `"Boston Red Sox", "Pepperoni Pizza", 'Cheese Pizza', beer`
+    );
+    const original =
+      "Hello world Boston Red Sox, Pepperoni Pizza, Cheese Pizza, beer";
+    const redacted = redact(keywords, original, key);
+    assert.strictEqual(unredact(key, redacted), original);
+  });
+
+  it("preserves case of the original matched text", () => {
+    const key = "k";
+    const redacted = redact(["beer"], "I like Beer and BEER", key);
+    const restored = unredact(key, redacted);
+    assert.strictEqual(restored, "I like Beer and BEER");
+  });
+
+  it("does not alter text when given the wrong key", () => {
+    const redacted = redact(["secret"], "This is secret info", "rightkey");
+    const wrongResult = unredact("wrongkey", redacted);
+    assert.notStrictEqual(wrongResult, "This is secret info");
   });
 });
